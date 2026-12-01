@@ -28,13 +28,13 @@ Prebuilt bundles (`dist/server.mjs` and `dist/app.html`) are included in the rep
 **Windows (PowerShell):**
 
 ```powershell
-git clone https://github.com/<your-username>/antigravity-context-monitor.git "$env:USERPROFILE\.gemini\config\plugins\context-monitor"
+git clone https://github.com/anhpi1/antigravity-context-monitor.git "$env:USERPROFILE\.gemini\config\plugins\context-monitor"
 ```
 
 **macOS / Linux:**
 
 ```bash
-git clone https://github.com/<your-username>/antigravity-context-monitor.git ~/.gemini/config/plugins/context-monitor
+git clone https://github.com/anhpi1/antigravity-context-monitor.git ~/.gemini/config/plugins/context-monitor
 ```
 
 Antigravity automatically discovers directories containing `plugin.json` under `~/.gemini/config/plugins/`.
