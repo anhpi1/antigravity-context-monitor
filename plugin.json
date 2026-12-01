@@ -1,0 +1,11 @@
+{
+  "name": "context-monitor",
+  "displayName": "Context Monitor",
+  "description": "Local read-only context window, cache hit rate, and token usage monitor for Antigravity conversations.",
+  "version": "1.0.0",
+  "suggestedPrompts": [
+    "Open Context Monitor to inspect token and cache usage",
+    "Show current conversation context size and cache drops",
+    "Review model token distribution and daily usage"
+  ]
+}

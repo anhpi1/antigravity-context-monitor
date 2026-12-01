@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Context Monitor</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: var(--color-background-primary, #111317);
+      --bg2: var(--color-background-secondary, #181b21);
+      --bg3: var(--color-background-tertiary, #22262f);
+      --fg: var(--color-text-primary, #e6e8ec);
+      --fg2: var(--color-text-secondary, #9aa2b1);
+      --fg3: var(--color-text-tertiary, #6d7584);
+      --bd: var(--color-border-primary, #2b303b);
+      --accent: var(--color-text-info, #4c9aff);
+      --ok: var(--color-text-success, #36b37e);
+      --warn: var(--color-text-warning, #ffab00);
+      --danger: var(--color-text-danger, #ff5630);
+      --font: var(--font-sans, system-ui, -apple-system, Segoe UI, sans-serif);
+    }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font);
+      font-size: 12.5px;
+      line-height: 1.45;
+      padding: 12px;
+      overflow-x: hidden;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--bd);
+    }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      background: var(--bg2);
+      padding: 3px;
+      border-radius: 7px;
+      border: 1px solid var(--bd);
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--fg2);
+      border: 0;
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--bg3);
+      color: var(--fg);
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .btn, select {
+      background: var(--bg2);
+      color: var(--fg);
+      border: 1px solid var(--bd);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--bg3); }
+    .btn.active { border-color: var(--accent); color: var(--accent); }
+    .conv-bar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .conv-select {
+      flex: 1;
+      min-width: 180px;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .card {
+      background: var(--bg2);
+      border: 1px solid var(--bd);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg2);
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .kpi {
+      background: var(--bg2);
+      border: 1px solid var(--bd);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .kpi-label { font-size: 11px; color: var(--fg2); }
+    .kpi-val { font-size: 17px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-size: 11px; color: var(--fg3); margin-top: 1px; }
+    .meter-wrap {
+      height: 10px;
+      background: var(--bg3);
+      border-radius: 5px;
+      overflow: hidden;
+      display: flex;
+      margin: 6px 0;
+    }
+    .meter-cache { background: var(--ok); height: 100%; transition: width 0.25s; }
+    .meter-input { background: var(--warn); height: 100%; transition: width 0.25s; }
+    .legend {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--fg2);
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+    .alert {
+      background: rgba(255, 86, 48, 0.12);
+      border: 1px solid var(--danger);
+      color: var(--fg);
+      border-radius: 7px;
+      padding: 7px 10px;
+      font-size: 12px;
+      margin-bottom: 10px;
+    }
+    .chart-box { width: 100%; overflow-x: auto; }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      text-align: left;
+      padding: 5px 6px;
+      border-bottom: 1px solid var(--bd);
+      white-space: nowrap;
+    }
+    th { color: var(--fg2); font-weight: 500; font-size: 11px; }
+    tr.clickable:hover { background: var(--bg3); cursor: pointer; }
+    .num { text-align: right; }
+    .badge {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .badge-drop { background: rgba(255, 86, 48, 0.18); color: var(--danger); }
+    .badge-ok { background: rgba(54, 179, 126, 0.16); color: var(--ok); }
+    .model-bar-row { margin-bottom: 8px; }
+    .model-bar-head { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 3px; }
+    .model-bar-track { height: 7px; background: var(--bg3); border-radius: 4px; overflow: hidden; }
+    .model-bar-fill { height: 100%; background: var(--accent); border-radius: 4px; }
+    .heatmap-grid {
+      display: grid;
+      grid-template-rows: repeat(7, 11px);
+      grid-auto-flow: column;
+      grid-auto-columns: 11px;
+      gap: 3px;
+      padding: 4px 0;
+    }
+    .hm-cell {
+      width: 11px;
+      height: 11px;
+      border-radius: 2px;
+      background: var(--bg3);
+    }
+    .hm-1 { background: rgba(54, 179, 126, 0.28); }
+    .hm-2 { background: rgba(54, 179, 126, 0.52); }
+    .hm-3 { background: rgba(54, 179, 126, 0.76); }
+    .hm-4 { background: var(--ok); }
+    .muted { color: var(--fg2); }
+    .empty { text-align: center; padding: 28px 12px; color: var(--fg2); }
+    .footer-note { font-size: 11px; color: var(--fg3); margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div id="root"><div class="empty">Đang tải dữ liệu context cục bộ…</div></div>
+  <!--__INLINE_SCRIPT__-->
+</body>
+</html>
