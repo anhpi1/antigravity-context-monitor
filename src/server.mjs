@@ -268,7 +268,9 @@ async function buildDashboardData(requestedConvId) {
           outputTokens: 0,
           totalTokens: 0,
           costUsd: 0,
+          cacheDropCount: 0,
           modelsMap: new Map(),
+          convsMap: new Map(),
         };
         const turnTotal = t.inputTokens + t.cacheReadTokens + t.outputTokens;
         d.requests += 1;
@@ -277,6 +279,7 @@ async function buildDashboardData(requestedConvId) {
         d.outputTokens += t.outputTokens;
         d.totalTokens += turnTotal;
         d.costUsd += t.costUsd;
+        if (t.cacheDrop) d.cacheDropCount += 1;
 
         const dm = d.modelsMap.get(t.model) || {
           model: t.model,
@@ -294,6 +297,28 @@ async function buildDashboardData(requestedConvId) {
         dm.totalTokens += turnTotal;
         dm.costUsd += t.costUsd;
         d.modelsMap.set(t.model, dm);
+
+        const dc = d.convsMap.get(conv.id) || {
+          id: conv.id,
+          title: conv.title,
+          model: t.model,
+          requests: 0,
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          costUsd: 0,
+          lastTimestamp: t.timestamp,
+        };
+        dc.requests += 1;
+        dc.model = t.model;
+        dc.inputTokens += t.inputTokens;
+        dc.cacheReadTokens += t.cacheReadTokens;
+        dc.outputTokens += t.outputTokens;
+        dc.totalTokens += turnTotal;
+        dc.costUsd += t.costUsd;
+        if (t.timestamp > dc.lastTimestamp) dc.lastTimestamp = t.timestamp;
+        d.convsMap.set(conv.id, dc);
 
         dailyMap.set(day, d);
       }
@@ -352,7 +377,7 @@ async function buildDashboardData(requestedConvId) {
 
   const daily = Array.from(dailyMap.values())
     .sort((a, b) => a.date.localeCompare(b.date))
-    .map(({ modelsMap, ...d }) => {
+    .map(({ modelsMap, convsMap, ...d }) => {
       const inAll = d.inputTokens + d.cacheReadTokens;
       return {
         ...d,
@@ -360,6 +385,16 @@ async function buildDashboardData(requestedConvId) {
         models: Array.from(modelsMap.values()).sort(
           (a, b) => b.totalTokens - a.totalTokens
         ),
+        conversations: Array.from(convsMap.values())
+          .sort((a, b) => b.totalTokens - a.totalTokens)
+          .slice(0, 30)
+          .map((c) => {
+            const cInAll = c.inputTokens + c.cacheReadTokens;
+            return {
+              ...c,
+              cacheHitRate: cInAll > 0 ? c.cacheReadTokens / cInAll : 0,
+            };
+          }),
       };
     });
 
@@ -431,9 +466,9 @@ server.registerTool(
         .optional()
         .describe('Optional conversation ID to focus initially'),
       tab: z
-        .enum(['session', 'overview'])
+        .enum(['session', 'overview', 'daily'])
         .optional()
-        .describe('Initial tab: session or overview'),
+        .describe('Initial tab: session, overview, or daily'),
     },
     _meta: {
       ui: {

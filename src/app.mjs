@@ -171,21 +171,81 @@ function renderHeatmap(daily) {
   `;
 }
 
-function renderDayDetail(daily) {
-  const byDate = new Map((daily || []).map((d) => [d.date, d]));
-  const activeKey = state.selectedDate || (daily && daily.length ? daily[daily.length - 1].date : null);
-  if (!activeKey) {
-    return `<div class="day-detail muted">Chưa có dữ liệu hoạt động theo ngày.</div>`;
-  }
+function shiftDateKey(dateKey, deltaDays) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  dt.setDate(dt.getDate() + deltaDays);
+  return toLocalDateKey(dt);
+}
 
+function renderModelBars(models) {
+  if (!models || models.length === 0) {
+    return '<div class="muted">Chưa có dữ liệu model.</div>';
+  }
+  const maxModelTok = Math.max(
+    ...models.map((m) => (m.inputTokens || 0) + (m.cacheReadTokens || 0) + (m.outputTokens || 0)),
+    1
+  );
+  return models
+    .map((m) => {
+      const tot = (m.inputTokens || 0) + (m.cacheReadTokens || 0) + (m.outputTokens || 0);
+      const pct = Math.max(2, (tot / maxModelTok) * 100);
+      return `<div class="model-bar-row">
+        <div class="model-bar-head">
+          <strong>${esc(m.model)}</strong>
+          <span class="muted">${m.requests} lượt · ${fmtNum(tot)} tok · ${fmtCost(m.costUsd)}</span>
+        </div>
+        <div class="model-bar-track"><div class="model-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+      </div>`;
+    })
+    .join('');
+}
+
+function renderDailyTab(data) {
+  const daily = data.overview?.daily || [];
+  const byDate = new Map(daily.map((d) => [d.date, d]));
+  const todayKey = toLocalDateKey(new Date());
+  const activeKey =
+    state.selectedDate || (daily.length ? daily[daily.length - 1].date : todayKey);
   const rec = byDate.get(activeKey);
+
+  const sortedDesc = [...daily].reverse();
+  const hasSelectedInList = sortedDesc.some((d) => d.date === activeKey);
+  const dateOptions = [
+    ...(!hasSelectedInList
+      ? [`<option value="${esc(activeKey)}" selected>${fmtDateLabel(activeKey)} (0 lượt)</option>`]
+      : []),
+    ...sortedDesc.map((d) => {
+      const selAttr = d.date === activeKey ? 'selected' : '';
+      return `<option value="${esc(d.date)}" ${selAttr}>${fmtDateLabel(d.date)} · ${fmtExact(d.requests)} lượt · ${fmtNum(d.totalTokens)} tok</option>`;
+    }),
+  ].join('');
+
+  const navBar = `
+    <div class="date-nav">
+      <button id="prevDayBtn" class="btn" title="Ngày trước">◀</button>
+      <select id="dateSelect" class="date-select">${dateOptions}</select>
+      <button id="nextDayBtn" class="btn" title="Ngày sau" ${activeKey >= todayKey ? 'disabled' : ''}>▶</button>
+      <button id="todayBtn" class="btn ${activeKey === todayKey ? 'active' : ''}">Hôm nay</button>
+    </div>
+  `;
+
+  const heatmapCard = `
+    <div class="card">
+      <div class="card-title">
+        <span>Chọn ngày nhanh (16 tuần gần nhất)</span>
+        <span class="muted">Đang xem: ${fmtDateLabel(activeKey)}</span>
+      </div>
+      <div class="chart-box">${renderHeatmap(daily)}</div>
+    </div>
+  `;
+
   if (!rec) {
     return `
-      <div class="day-detail">
-        <div class="day-detail-head">
-          <strong>Ngày ${fmtDateLabel(activeKey)}</strong>
-          <span class="muted">0 lượt gọi model</span>
-        </div>
+      ${navBar}
+      ${heatmapCard}
+      <div class="card">
+        <div class="empty">Ngày ${fmtDateLabel(activeKey)} chưa có lượt gọi model nào.</div>
       </div>
     `;
   }
@@ -206,22 +266,56 @@ function renderDayDetail(daily) {
     })
     .join('');
 
+  const convRows = (rec.conversations || [])
+    .map(
+      (c) => `<tr class="clickable" data-conv-id="${esc(c.id)}">
+        <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(c.title)}</td>
+        <td>${esc(c.model)}</td>
+        <td class="num">${c.requests}</td>
+        <td class="num"><strong>${fmtNum(c.totalTokens)}</strong></td>
+        <td class="num">${fmtPct(c.cacheHitRate)}</td>
+        <td class="num">${fmtCost(c.costUsd)}</td>
+        <td class="muted">${fmtTime(c.lastTimestamp)}</td>
+      </tr>`
+    )
+    .join('');
+
   return `
-    <div class="day-detail">
-      <div class="day-detail-head">
-        <strong>Chi tiết ngày ${fmtDateLabel(rec.date)}</strong>
-        <span class="muted">${fmtExact(rec.requests)} lượt · Tổng ${fmtNum(rec.totalTokens)} tokens</span>
+    ${navBar}
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">Lượt gọi (${fmtDateLabel(rec.date)})</div>
+        <div class="kpi-val">${fmtExact(rec.requests)}</div>
+        <div class="kpi-sub">${(rec.conversations || []).length} hội thoại</div>
       </div>
-      <div class="day-stats">
-        <span>New In: <strong>${fmtNum(rec.inputTokens)}</strong></span>
-        <span>Cache Read: <strong>${fmtNum(rec.cacheReadTokens)}</strong></span>
-        <span>Output: <strong>${fmtNum(rec.outputTokens)}</strong></span>
-        <span>Cache Hit: <strong>${fmtPct(rec.cacheHitRate)}</strong></span>
-        <span>Ước tính: <strong>${fmtCost(rec.costUsd)}</strong></span>
+      <div class="kpi">
+        <div class="kpi-label">Cache Read / New In</div>
+        <div class="kpi-val">${fmtNum(rec.cacheReadTokens)}</div>
+        <div class="kpi-sub">New in: ${fmtNum(rec.inputTokens)}</div>
       </div>
+      <div class="kpi">
+        <div class="kpi-label">Cache Hit ngày</div>
+        <div class="kpi-val">${fmtPct(rec.cacheHitRate)}</div>
+        <div class="kpi-sub">Cache drops: ${rec.cacheDropCount || 0}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Chi phí API tham khảo</div>
+        <div class="kpi-val">${fmtCost(rec.costUsd)}</div>
+        <div class="kpi-sub">Output: ${fmtNum(rec.outputTokens)}</div>
+      </div>
+    </div>
+
+    ${heatmapCard}
+
+    <div class="card">
+      <div class="card-title">
+        <span>Phân bổ theo Model · ${fmtDateLabel(rec.date)}</span>
+        <span class="muted">Tổng ${fmtNum(rec.totalTokens)} tok</span>
+      </div>
+      ${renderModelBars(rec.models)}
       ${
         modelRows
-          ? `<div class="table-wrap">
+          ? `<div class="table-wrap" style="margin-top:10px">
               <table>
                 <thead>
                   <tr>
@@ -239,6 +333,28 @@ function renderDayDetail(daily) {
             </div>`
           : ''
       }
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Hội thoại trong ngày (nhấn để xem Context chi tiết)</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Hội thoại</th>
+              <th>Model</th>
+              <th class="num">Lượt</th>
+              <th class="num">Tổng tok</th>
+              <th class="num">Cache%</th>
+              <th class="num">Ước tính</th>
+              <th>Lượt cuối</th>
+            </tr>
+          </thead>
+          <tbody>${convRows || '<tr><td colspan="7" class="muted">Không có dữ liệu hội thoại.</td></tr>'}</tbody>
+        </table>
+      </div>
     </div>
   `;
 }
@@ -375,24 +491,6 @@ function renderSessionTab(data) {
 function renderOverviewTab(data) {
   const ov = data.overview;
   const convs = data.conversations || [];
-  const maxModelTok = Math.max(
-    ...(ov.models || []).map((m) => m.inputTokens + m.cacheReadTokens + m.outputTokens),
-    1
-  );
-
-  const modelBars = (ov.models || [])
-    .map((m) => {
-      const tot = m.inputTokens + m.cacheReadTokens + m.outputTokens;
-      const pct = Math.max(2, (tot / maxModelTok) * 100);
-      return `<div class="model-bar-row">
-        <div class="model-bar-head">
-          <strong>${esc(m.model)}</strong>
-          <span class="muted">${m.requests} lượt · ${fmtNum(tot)} tok · ${fmtCost(m.costUsd)}</span>
-        </div>
-        <div class="model-bar-track"><div class="model-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
-      </div>`;
-    })
-    .join('');
 
   const convRows = convs
     .slice(0, 25)
@@ -436,15 +534,14 @@ function renderOverviewTab(data) {
     <div class="card">
       <div class="card-title">
         <span>Hoạt động theo ngày (16 tuần gần nhất)</span>
-        <span class="muted">Hover hoặc nhấn ô để xem chi tiết từng ngày</span>
+        <span class="muted">Hover xem nhanh · Nhấn ô để mở tab Theo ngày</span>
       </div>
       <div class="chart-box">${renderHeatmap(ov.daily)}</div>
-      ${renderDayDetail(ov.daily)}
     </div>
 
     <div class="card">
       <div class="card-title"><span>Phân bổ theo Model</span></div>
-      ${modelBars || '<div class="muted">Chưa có dữ liệu model.</div>'}
+      ${renderModelBars(ov.models)}
     </div>
 
     <div class="card">
@@ -518,6 +615,7 @@ function bindHeatmapEvents(root) {
     cell.addEventListener('click', () => {
       hideTooltip();
       state.selectedDate = cell.dataset.date;
+      state.tab = 'daily';
       render();
     });
   });
@@ -570,6 +668,7 @@ function render() {
       <div class="tabs">
         <button class="tab-btn ${state.tab === 'session' ? 'active' : ''}" data-tab="session">Phiên hiện tại</button>
         <button class="tab-btn ${state.tab === 'overview' ? 'active' : ''}" data-tab="overview">Tổng quan</button>
+        <button class="tab-btn ${state.tab === 'daily' ? 'active' : ''}" data-tab="daily">Theo ngày</button>
       </div>
       <div class="controls">
         <button id="autoBtn" class="btn ${state.autoRefresh ? 'active' : ''}">${state.autoRefresh ? 'Auto 5s: Bật' : 'Auto 5s: Tắt'}</button>
@@ -581,7 +680,9 @@ function render() {
   const body =
     state.tab === 'overview'
       ? renderOverviewTab(state.data)
-      : renderSessionTab(state.data);
+      : state.tab === 'daily'
+        ? renderDailyTab(state.data)
+        : renderSessionTab(state.data);
 
   root.innerHTML = topbar + (state.error ? `<div class="alert">${esc(state.error)}</div>` : '') + body;
 
@@ -609,6 +710,32 @@ function render() {
     render();
   });
 
+  document.getElementById('dateSelect')?.addEventListener('change', (e) => {
+    state.selectedDate = e.target.value;
+    render();
+  });
+
+  document.getElementById('prevDayBtn')?.addEventListener('click', () => {
+    const base = state.selectedDate || toLocalDateKey(new Date());
+    state.selectedDate = shiftDateKey(base, -1);
+    render();
+  });
+
+  document.getElementById('nextDayBtn')?.addEventListener('click', () => {
+    const todayKey = toLocalDateKey(new Date());
+    const base = state.selectedDate || todayKey;
+    const next = shiftDateKey(base, 1);
+    if (next <= todayKey) {
+      state.selectedDate = next;
+      render();
+    }
+  });
+
+  document.getElementById('todayBtn')?.addEventListener('click', () => {
+    state.selectedDate = toLocalDateKey(new Date());
+    render();
+  });
+
   root.querySelectorAll('tr[data-conv-id]').forEach((row) => {
     row.addEventListener('click', () => {
       state.selectedConvId = row.dataset.convId;
@@ -617,7 +744,7 @@ function render() {
     });
   });
 
-  if (state.tab === 'overview') {
+  if (state.tab === 'overview' || state.tab === 'daily') {
     bindHeatmapEvents(root);
   }
 }
