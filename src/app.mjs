@@ -7,10 +7,12 @@ import {
 const state = {
   tab: 'session',
   selectedConvId: null,
+  selectedDate: null,
   contextLimit: 1_000_000,
   autoRefresh: true,
   loading: false,
   data: null,
+  dataSig: '',
   error: null,
 };
 
@@ -95,38 +97,150 @@ function renderTurnChart(turns) {
   return `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;max-width:100%">${bars}</svg>`;
 }
 
+function toLocalDateKey(dt) {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function fmtDateLabel(dateKey) {
+  if (!dateKey) return '—';
+  const [y, m, d] = dateKey.split('-');
+  return d && m && y ? `${d}/${m}/${y}` : dateKey;
+}
+
 function renderHeatmap(daily) {
   const byDate = new Map((daily || []).map((d) => [d.date, d]));
   const totalDays = 112; // 16 weeks
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  // Align start to Sunday
+  // Align start to Sunday (local time)
   const start = new Date(today);
   start.setDate(start.getDate() - (totalDays - 1));
   start.setDate(start.getDate() - start.getDay());
 
   const cells = [];
+  const monthLabels = [];
   let maxTokens = 1;
   for (const d of daily || []) {
     if (d.totalTokens > maxTokens) maxTokens = d.totalTokens;
   }
 
+  let colIdx = 0;
+  let lastMonth = -1;
+
   for (let dt = new Date(start); dt <= today; dt.setDate(dt.getDate() + 1)) {
-    const key = dt.toISOString().slice(0, 10);
+    if (dt.getDay() === 0) {
+      const mo = dt.getMonth();
+      if (mo !== lastMonth) {
+        monthLabels.push(`<span>T${mo + 1}</span>`);
+        lastMonth = mo;
+      } else {
+        monthLabels.push('<span></span>');
+      }
+      colIdx += 1;
+    }
+
+    const key = toLocalDateKey(dt);
     const rec = byDate.get(key);
     let lvl = 0;
     if (rec && rec.totalTokens > 0) {
       const r = rec.totalTokens / maxTokens;
       lvl = r > 0.75 ? 4 : r > 0.45 ? 3 : r > 0.15 ? 2 : 1;
     }
-    const title = rec
-      ? `${key}: ${rec.requests} lượt, ${fmtNum(rec.totalTokens)} tokens (${fmtCost(rec.costUsd)})`
-      : `${key}: 0 lượt`;
-    cells.push(`<div class="hm-cell ${lvl ? 'hm-' + lvl : ''}" title="${esc(title)}"></div>`);
+    const selCls = state.selectedDate === key ? 'hm-selected' : '';
+    cells.push(
+      `<div class="hm-cell ${lvl ? 'hm-' + lvl : ''} ${selCls}" data-date="${key}"></div>`
+    );
   }
 
-  return `<div class="heatmap-grid">${cells.join('')}</div>`;
+  const dayHeaders = ['CN', 'T2', '', 'T4', '', 'T6', '']
+    .map((lbl) => `<span>${lbl}</span>`)
+    .join('');
+
+  return `
+    <div class="hm-wrap">
+      <div class="hm-months">${monthLabels.join('')}</div>
+      <div class="hm-body">
+        <div class="hm-days">${dayHeaders}</div>
+        <div class="heatmap-grid">${cells.join('')}</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDayDetail(daily) {
+  const byDate = new Map((daily || []).map((d) => [d.date, d]));
+  const activeKey = state.selectedDate || (daily && daily.length ? daily[daily.length - 1].date : null);
+  if (!activeKey) {
+    return `<div class="day-detail muted">Chưa có dữ liệu hoạt động theo ngày.</div>`;
+  }
+
+  const rec = byDate.get(activeKey);
+  if (!rec) {
+    return `
+      <div class="day-detail">
+        <div class="day-detail-head">
+          <strong>Ngày ${fmtDateLabel(activeKey)}</strong>
+          <span class="muted">0 lượt gọi model</span>
+        </div>
+      </div>
+    `;
+  }
+
+  const modelRows = (rec.models || [])
+    .map((m) => {
+      const inAll = (m.inputTokens || 0) + (m.cacheReadTokens || 0);
+      const hit = inAll > 0 ? m.cacheReadTokens / inAll : 0;
+      return `<tr>
+        <td>${esc(m.model)}</td>
+        <td class="num">${m.requests}</td>
+        <td class="num">${fmtNum(m.inputTokens)}</td>
+        <td class="num">${fmtNum(m.cacheReadTokens)}</td>
+        <td class="num">${fmtNum(m.outputTokens)}</td>
+        <td class="num">${fmtPct(hit)}</td>
+        <td class="num">${fmtCost(m.costUsd)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `
+    <div class="day-detail">
+      <div class="day-detail-head">
+        <strong>Chi tiết ngày ${fmtDateLabel(rec.date)}</strong>
+        <span class="muted">${fmtExact(rec.requests)} lượt · Tổng ${fmtNum(rec.totalTokens)} tokens</span>
+      </div>
+      <div class="day-stats">
+        <span>New In: <strong>${fmtNum(rec.inputTokens)}</strong></span>
+        <span>Cache Read: <strong>${fmtNum(rec.cacheReadTokens)}</strong></span>
+        <span>Output: <strong>${fmtNum(rec.outputTokens)}</strong></span>
+        <span>Cache Hit: <strong>${fmtPct(rec.cacheHitRate)}</strong></span>
+        <span>Ước tính: <strong>${fmtCost(rec.costUsd)}</strong></span>
+      </div>
+      ${
+        modelRows
+          ? `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th class="num">Lượt</th>
+                    <th class="num">New In</th>
+                    <th class="num">Cache</th>
+                    <th class="num">Out</th>
+                    <th class="num">Cache%</th>
+                    <th class="num">Ước tính</th>
+                  </tr>
+                </thead>
+                <tbody>${modelRows}</tbody>
+              </table>
+            </div>`
+          : ''
+      }
+    </div>
+  `;
 }
 
 function renderSessionTab(data) {
@@ -322,9 +436,10 @@ function renderOverviewTab(data) {
     <div class="card">
       <div class="card-title">
         <span>Hoạt động theo ngày (16 tuần gần nhất)</span>
-        <span class="muted">Hover từng ô để xem chi tiết</span>
+        <span class="muted">Hover hoặc nhấn ô để xem chi tiết từng ngày</span>
       </div>
       <div class="chart-box">${renderHeatmap(ov.daily)}</div>
+      ${renderDayDetail(ov.daily)}
     </div>
 
     <div class="card">
@@ -357,7 +472,91 @@ function renderOverviewTab(data) {
   `;
 }
 
+function hideTooltip() {
+  const tip = document.getElementById('hmTooltip');
+  if (tip) tip.style.display = 'none';
+}
+
+function positionTooltip(tip, clientX, clientY) {
+  const pad = 10;
+  tip.style.display = 'block';
+  const rect = tip.getBoundingClientRect();
+  let left = clientX + 12;
+  let top = clientY + 12;
+  if (left + rect.width + pad > window.innerWidth) {
+    left = Math.max(pad, clientX - rect.width - 12);
+  }
+  if (top + rect.height + pad > window.innerHeight) {
+    top = Math.max(pad, clientY - rect.height - 12);
+  }
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function bindHeatmapEvents(root) {
+  const tip = document.getElementById('hmTooltip');
+  const daily = state.data?.overview?.daily || [];
+  const byDate = new Map(daily.map((d) => [d.date, d]));
+
+  root.querySelectorAll('.hm-cell[data-date]').forEach((cell) => {
+    cell.addEventListener('mouseenter', (e) => {
+      if (!tip) return;
+      const key = cell.dataset.date;
+      const rec = byDate.get(key);
+      if (rec) {
+        tip.innerHTML = `<strong>${fmtDateLabel(key)}</strong><br/>${fmtExact(rec.requests)} lượt · ${fmtNum(rec.totalTokens)} tok<br/>In: ${fmtNum(rec.inputTokens)} · Cache: ${fmtNum(rec.cacheReadTokens)} · Out: ${fmtNum(rec.outputTokens)}<br/>Cache hit: ${fmtPct(rec.cacheHitRate)} · Ước tính: ${fmtCost(rec.costUsd)}`;
+      } else {
+        tip.innerHTML = `<strong>${fmtDateLabel(key)}</strong><br/>0 lượt gọi model`;
+      }
+      positionTooltip(tip, e.clientX, e.clientY);
+    });
+    cell.addEventListener('mousemove', (e) => {
+      if (!tip || tip.style.display !== 'block') return;
+      positionTooltip(tip, e.clientX, e.clientY);
+    });
+    cell.addEventListener('mouseleave', () => hideTooltip());
+    cell.addEventListener('click', () => {
+      hideTooltip();
+      state.selectedDate = cell.dataset.date;
+      render();
+    });
+  });
+}
+
+function computeDataSig(data) {
+  if (!data) return '';
+  const ov = data.overview || {};
+  const sel = data.selectedConversation || {};
+  return [
+    ov.totalConversations || 0,
+    ov.totalRequests || 0,
+    ov.totalInput || 0,
+    ov.totalCacheRead || 0,
+    ov.totalOutput || 0,
+    sel.id || '',
+    sel.turnCount || 0,
+    sel.latestContext || 0,
+  ].join('|');
+}
+
+function applyIncomingData(data, initialTab) {
+  state.data = data;
+  state.dataSig = computeDataSig(data);
+  if (initialTab) {
+    state.tab = initialTab;
+  }
+  if (!state.selectedConvId && data?.selectedConversation) {
+    state.selectedConvId = data.selectedConversation.id;
+  }
+  const daily = data?.overview?.daily || [];
+  if (!state.selectedDate && daily.length > 0) {
+    state.selectedDate = daily[daily.length - 1].date;
+  }
+  state.error = null;
+}
+
 function render() {
+  hideTooltip();
   const root = document.getElementById('root');
   if (!state.data) {
     root.innerHTML = state.error
@@ -393,7 +592,7 @@ function render() {
     });
   });
 
-  document.getElementById('refreshBtn')?.addEventListener('click', () => refreshData());
+  document.getElementById('refreshBtn')?.addEventListener('click', () => refreshData(true));
   document.getElementById('autoBtn')?.addEventListener('click', () => {
     state.autoRefresh = !state.autoRefresh;
     syncTimer();
@@ -402,7 +601,7 @@ function render() {
 
   document.getElementById('convSelect')?.addEventListener('change', (e) => {
     state.selectedConvId = e.target.value;
-    refreshData();
+    refreshData(true);
   });
 
   document.getElementById('limitSelect')?.addEventListener('change', (e) => {
@@ -414,33 +613,40 @@ function render() {
     row.addEventListener('click', () => {
       state.selectedConvId = row.dataset.convId;
       state.tab = 'session';
-      refreshData();
+      refreshData(true);
     });
   });
+
+  if (state.tab === 'overview') {
+    bindHeatmapEvents(root);
+  }
 }
 
-async function refreshData() {
+async function refreshData(force = false) {
   if (state.loading) return;
   state.loading = true;
-  render();
+  if (force || !state.data) render();
   try {
     const res = await app.callServerTool({
       name: 'get_dashboard_data',
       arguments: state.selectedConvId ? { conversationId: state.selectedConvId } : {},
     });
     if (res?.structuredContent) {
-      state.data = res.structuredContent;
-      if (!state.selectedConvId && state.data.selectedConversation) {
-        state.selectedConvId = state.data.selectedConversation.id;
-      }
-      state.error = null;
+      const nextSig = computeDataSig(res.structuredContent);
+      const changed = nextSig !== state.dataSig || !state.data;
+      applyIncomingData(res.structuredContent);
+      state.loading = false;
+      if (force || changed) render();
+      return;
     }
   } catch (err) {
     state.error = 'Không thể làm mới dữ liệu: ' + (err?.message || String(err));
-  } finally {
     state.loading = false;
     render();
+    return;
   }
+  state.loading = false;
+  if (force) render();
 }
 
 function syncTimer() {
@@ -450,7 +656,7 @@ function syncTimer() {
   }
   if (state.autoRefresh) {
     refreshTimer = setInterval(() => {
-      if (!document.hidden) refreshData();
+      if (!document.hidden) refreshData(false);
     }, 5000);
   }
 }
@@ -463,20 +669,16 @@ function applyTheme(ctx) {
 
 app.ontoolinput = () => {
   state.loading = true;
-  render();
+  if (!state.data) render();
 };
 
 app.ontoolresult = (result) => {
   state.loading = false;
   if (result?.structuredContent) {
-    state.data = result.structuredContent;
-    if (result.structuredContent.initialTab) {
-      state.tab = result.structuredContent.initialTab;
-    }
-    if (state.data.selectedConversation) {
-      state.selectedConvId = state.data.selectedConversation.id;
-    }
-    state.error = null;
+    applyIncomingData(
+      result.structuredContent,
+      result.structuredContent.initialTab
+    );
   }
   render();
 };

@@ -21587,6 +21587,14 @@ function estimateCostUsd(model, inputTokens, cacheReadTokens, outputTokens) {
   }
   return (inputTokens * inRate + cacheReadTokens * cacheRate + outputTokens * outRate) / 1e6;
 }
+function toLocalDateKey(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 function extractTitleFromUserInput(raw) {
   if (!raw || typeof raw !== "string") return "";
   let text = raw;
@@ -21763,16 +21771,40 @@ async function buildDashboardData(requestedConvId) {
       m.costUsd += t.costUsd;
       modelMap.set(t.model, m);
       if (t.timestamp) {
-        const day = t.timestamp.slice(0, 10);
+        const day = toLocalDateKey(t.timestamp);
         const d = dailyMap.get(day) || {
           date: day,
           requests: 0,
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          costUsd: 0,
+          modelsMap: /* @__PURE__ */ new Map()
+        };
+        const turnTotal = t.inputTokens + t.cacheReadTokens + t.outputTokens;
+        d.requests += 1;
+        d.inputTokens += t.inputTokens;
+        d.cacheReadTokens += t.cacheReadTokens;
+        d.outputTokens += t.outputTokens;
+        d.totalTokens += turnTotal;
+        d.costUsd += t.costUsd;
+        const dm = d.modelsMap.get(t.model) || {
+          model: t.model,
+          requests: 0,
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          outputTokens: 0,
           totalTokens: 0,
           costUsd: 0
         };
-        d.requests += 1;
-        d.totalTokens += t.inputTokens + t.cacheReadTokens + t.outputTokens;
-        d.costUsd += t.costUsd;
+        dm.requests += 1;
+        dm.inputTokens += t.inputTokens;
+        dm.cacheReadTokens += t.cacheReadTokens;
+        dm.outputTokens += t.outputTokens;
+        dm.totalTokens += turnTotal;
+        dm.costUsd += t.costUsd;
+        d.modelsMap.set(t.model, dm);
         dailyMap.set(day, d);
       }
     }
@@ -21816,9 +21848,16 @@ async function buildDashboardData(requestedConvId) {
   const models = Array.from(modelMap.values()).sort(
     (a, b) => b.inputTokens + b.cacheReadTokens + b.outputTokens - (a.inputTokens + a.cacheReadTokens + a.outputTokens)
   );
-  const daily = Array.from(dailyMap.values()).sort(
-    (a, b) => a.date.localeCompare(b.date)
-  );
+  const daily = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date)).map(({ modelsMap, ...d }) => {
+    const inAll = d.inputTokens + d.cacheReadTokens;
+    return {
+      ...d,
+      cacheHitRate: inAll > 0 ? d.cacheReadTokens / inAll : 0,
+      models: Array.from(modelsMap.values()).sort(
+        (a, b) => b.totalTokens - a.totalTokens
+      )
+    };
+  });
   const totalAllIn = totalInput + totalCacheRead;
   return {
     updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
